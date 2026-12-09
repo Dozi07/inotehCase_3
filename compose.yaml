@@ -1,0 +1,63 @@
+name: case3-orchestrator
+x-backend: &backend
+  image: case3-orchestrator-backend
+  build: ./backend
+  environment:
+    PGHOST: db
+    PGDATABASE: ${POSTGRES_DB:-market_risk}
+    PGUSER: ${POSTGRES_USER:-market_risk}
+    PGPASSWORD: ${POSTGRES_PASSWORD:-market_risk_local}
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-market_risk}
+      POSTGRES_USER: ${POSTGRES_USER:-market_risk}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-market_risk_local}
+    volumes:
+      - db_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$$POSTGRES_USER\" -d \"$$POSTGRES_DB\""]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  migrate:
+    <<: *backend
+    command: alembic upgrade head
+    depends_on:
+      db:
+        condition: service_healthy
+  api:
+    <<: *backend
+    command: uvicorn app.api:app --host 0.0.0.0 --port 8000
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 15
+    restart: unless-stopped
+  worker:
+    <<: *backend
+    command: python -m app.worker
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    restart: unless-stopped
+  frontend:
+    build: ./frontend
+    ports:
+      - "127.0.0.1:${APP_PORT:-8080}:8080"
+    depends_on:
+      api:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/api/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+volumes:
+  db_data:
