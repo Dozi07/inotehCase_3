@@ -1,9 +1,10 @@
+import {Flow,Trace} from "./overview";
 import {useEffect, useState} from "react";
 import {Activity, ArrowLeft, ArrowRight, CheckCircle2, ChevronLeft, ChevronRight, CircleAlert, Clock3, Copy, FileSpreadsheet, ListFilter, LoaderCircle} from "lucide-react";
 import {api, elapsed, formatTime, num, systemShort, type Catalog, type Issue, type Run, type RunDetail, type Step} from "./api";
 
 const labels: Record<string, string> = {
-  queued: "В очереди", running: "Выполняется", completed: "Завершено", failed: "Сбой", skipped: "Пропущено",
+  cancelled:"Отменено",queued: "В очереди", running: "Выполняется", completed: "Завершено", failed: "Сбой", skipped: "Пропущено",
 };
 
 function Status({status}: {status: string}) {
@@ -26,6 +27,7 @@ function title(run: Run) {
 }
 
 export function History({navigate}: {navigate: (url: string) => void}) {
+  const [q,query]=useState(""),[day,date]=useState(""),[status,state]=useState("");
   const [results, setResults] = useState<{items: Run[]; total: number}>();
   const [page, setPage] = useState(1);
   const [error, setError] = useState("");
@@ -33,17 +35,18 @@ export function History({navigate}: {navigate: (url: string) => void}) {
     let active = true;
     async function load() {
       try {
-        const response = await api<{items: Run[]; total: number}>("/checks?limit=20&offset=" + ((page - 1) * 20));
+        const response = await api<{items: Run[]; total: number}>("/checks?limit=20&offset=" + ((page - 1) * 20)+"&"+new URLSearchParams({q,day,status}));
         if (active) {setResults(response); setError("");}
       } catch (e) {if (active) setError((e as Error).message);}
     }
     void load();
     const timer = window.setInterval(load, 2500);
     return () => {active = false; window.clearInterval(timer);};
-  }, [page]);
+  }, [page,q,day,status]);
   return <>
     <div className="page-heading"><div><h1>Операции</h1><p>История проверок и их результаты.</p></div></div>
     {error && <div className="message error" role="alert"><CircleAlert size={18}/>{error}</div>}
+    <div className="tools" onChange={()=>setPage(1)}><input placeholder="Начало UUID" value={q} onChange={e=>query(e.target.value)}/><input aria-label="Дата" type="date" value={day} onChange={e=>date(e.target.value)}/><select aria-label="Статус" value={status} onChange={e=>state(e.target.value)}><option value="">Все статусы</option>{Object.entries(labels).filter(([x])=>x!=="skipped").map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></div>
     <section className="panel">
       <div className="section-head"><div><h2>История операций</h2><p>{results ? "Всего операций " + num(results.total) : "Загрузка истории…"}</p></div></div>
       <div className="table-scroll"><table>
@@ -57,7 +60,7 @@ export function History({navigate}: {navigate: (url: string) => void}) {
       </table></div>
       {results?.total === 0 && <div className="blank"><Activity size={25}/><strong>Операций пока нет</strong>
         <span>Запустите проверку на экране «Файлы».</span>
-        <button className="button secondary" onClick={() => navigate("/")}>Перейти к файлам <ArrowRight size={16}/></button></div>}
+        <button className="button secondary" onClick={() => navigate("/files")}>Перейти к файлам <ArrowRight size={16}/></button></div>}
       {!!results?.total && <Pager total={results.total} size={20} page={page} change={setPage}/>}
     </section>
   </>;
@@ -66,6 +69,7 @@ export function History({navigate}: {navigate: (url: string) => void}) {
 export function Report({id, catalog, navigate}: {id: string; catalog: Catalog | null; navigate: (url: string) => void}) {
   const [run, setRun] = useState<RunDetail>();
   const [error, setError] = useState("");
+  const [chosen,choose]=useState({code:""});
   const [copied, setCopied] = useState(false);
   useEffect(() => {
     let active = true;
@@ -103,6 +107,7 @@ export function Report({id, catalog, navigate}: {id: string; catalog: Catalog | 
         <div><span>Версия правил</span><strong>{run.rules_version}</strong></div>
       </section>
 
+      <Flow run={run} filter={code=>{choose({code});document.getElementById("issues")?.scrollIntoView()}}/>
       {run.failure && <div className="message error" role="alert"><CircleAlert size={18}/>{run.failure}</div>}
       <div className="metrics report-metrics">
         {([["Проверено строк", run.summary.rows], ["Ошибки", run.summary.errors], ["Предупреждения", run.summary.warnings]] as const).map(([label, amount]) =>
@@ -129,7 +134,8 @@ export function Report({id, catalog, navigate}: {id: string; catalog: Catalog | 
             <td className="nowrap">{formatTime(file.imported_at)}</td><td>{file.profile_version}</td><td className="right">{num(file.row_count)}</td></tr>)}</tbody>
         </table></div> : <div className="blank">Для проверки не выбраны загрузки.</div>}
       </section>
-      <IssueTable run={run} catalog={catalog}/>
+
+      <IssueTable key={run.run_id} chosen={chosen} run={run} catalog={catalog}/>
     </>}
   </>;
 }
@@ -143,7 +149,7 @@ function StepNote({step, catalog}: {step: Step; catalog: Catalog | null}) {
   return null;
 }
 
-function IssueTable({run, catalog}: {run: RunDetail; catalog: Catalog | null}) {
+function IssueTable({run, catalog,chosen}: {chosen:{code:string}; run: RunDetail; catalog: Catalog | null}) {
   const [items, setItems] = useState<Issue[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -153,6 +159,7 @@ function IssueTable({run, catalog}: {run: RunDetail; catalog: Catalog | null}) {
   const [rule, setRule] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
+  useEffect(()=>{setRule(chosen.code);setLevel("");setFile("");setColumn("");setPage(1)},[chosen]);
   const pageSize = 20;
   const signature = run.steps.map(step => step.status).join(",");
   useEffect(() => {
@@ -172,7 +179,7 @@ function IssueTable({run, catalog}: {run: RunDetail; catalog: Catalog | null}) {
     return () => {active = false; window.clearTimeout(timer);};
   }, [run.run_id, signature, page, level, file, column, rule]);
 
-  return <section className="panel">
+  return <><section id="issues" className="panel">
     <div className="section-head"><div><h2>Замечания</h2><p>Исходные значения и правила проверки</p></div><ListFilter size={20} className="subtle"/></div>
     <div className="filters">
       <div className="field"><label htmlFor="issue-file">Файл</label><select id="issue-file" value={file} onChange={e => {setFile(e.target.value); setPage(1);}}>
@@ -195,12 +202,12 @@ function IssueTable({run, catalog}: {run: RunDetail; catalog: Catalog | null}) {
       </td><td>{issue.fields.length ? issue.fields.map(field => <div className="issue-field" key={field.name}>
         <code>{field.name}</code>{field.address && <span className="cell-address">{field.address}</span>}
         <code className="raw">{field.value === null ? "∅" : JSON.stringify(field.value)}</code>
-      </div>) : "—"}</td><td><code>{issue.rule_id}</code><p>{issue.reason}</p></td>
+      </div>) : "—"}</td><td><code>{issue.rule_id}</code><p>{issue.reason}</p><Trace issue={issue} run={run}/></td>
       <td><span className={"badge " + (issue.level === "error" ? "bad" : "warn")}>{issue.level === "error" ? "Ошибка" : "Предупреждение"}</span></td></tr>)}</tbody>
     </table></div>
     {!items.length && <div className="blank">{loading ? "Загрузка замечаний…" : "Нет замечаний по выбранным фильтрам."}</div>}
     {total > 0 && <Pager total={total} page={page} size={pageSize} change={setPage}/>}
-  </section>;
+  </section></>;
 }
 
 function Pager({total, page, size, change}: {total: number; page: number; size: number; change: (page: number) => void}) {

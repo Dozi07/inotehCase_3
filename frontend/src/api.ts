@@ -2,6 +2,7 @@ export type SystemKey = "limits" | "prudential_risk";
 export type System = {system_key: SystemKey; title: string; dataset_keys: string[]};
 export type Dataset = {
   dataset_key: string; title: string; systems: SystemKey[]; format: string;
+  rules:{rule_id:string,reason:string,level:string,condition:string,fields:string[]}[];
   example: string; filename_pattern: string; aliases: string[]; available: boolean;
   headers: string[]; upload_count: number; latest_upload_id: string | null;
 };
@@ -27,9 +28,9 @@ export type Run = {
   summary: {rows?: number; files?: number; errors?: number; warnings?: number; quality?: string};
   failure?: string | null;
 };
-export type RunDetail = Run & {steps: Step[]};
+export type RunDetail = Run & {events:{id:number,at:string,actor:string,action:string,ordinal:number,note:string,run_id:string}[],groups:{rule_id:string,n:number,level:string}[],steps: Step[]};
 export type Issue = {
-  id: number; filename: string | null; upload_id: string | null; dataset_key: string;
+  record_number:number|null; id: number; filename: string | null; upload_id: string | null; dataset_key: string;
   row_number: number | null; sheet: string | null; level: "error" | "warning";
   rule_id: string; reason: string; fields: {name: string; value: unknown; address: string | null}[];
 };
@@ -39,7 +40,7 @@ export async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     const detail = payload?.detail;
-    const message = detail?.message || (response.status === 413 ? "Файл превышает лимит загрузки" : "Ошибка запроса (" + response.status + ")");
+    const message = detail?.message || (response.status === 403 ? "Режим просмотра. Изменения доступны оператору" : response.status === 413 ? "Файл превышает лимит загрузки" : "Ошибка запроса (" + response.status + ")");
     const missing = detail?.missing_columns?.join(", ");
     const duplicate = detail?.duplicates?.join(", ");
     const place = [detail?.sheet && "лист «" + detail.sheet + "»", detail?.row_number && "строка " + detail.row_number].filter(Boolean).join(", ");

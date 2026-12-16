@@ -91,6 +91,14 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(sum(d.key == POSITION for d in system_datasets("limits")), 1)
         self.assertEqual(sum(d.key == POSITION for d in system_datasets("prudential_risk")), 1)
 
+    def test_equity_valuation_only_in_new_version(self):
+        row = dict(baseline(POSITION), product_type="Equity", position_quantity="2")
+        code = "POSITION_NO_VALUATION"
+        self.assertIn(code, {r.rule_id for r in violations(POSITION, row)})
+        self.assertNotIn(code, {r.rule_id for r in violations(POSITION, row, "1.1")})
+        row["trade_price"] = "0"
+        self.assertNotIn(code, {r.rule_id for r in violations(POSITION, row)})
+
     def test_positions_need_no_trade_fields(self):
         row = dict(baseline(TRADE), id="-001", bookid="-11", productid="-0010", ispositionid="true",
                    producttype="Bond", value_date="2026-02-03", currentnotional="-2", quantity="0")

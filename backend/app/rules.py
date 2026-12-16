@@ -7,7 +7,7 @@ from typing import Callable
 from .catalog import DATASETS
 
 
-RULESET_VERSION = "1.1"
+RULESET_VERSION = "1.2"
 
 
 @dataclass(frozen=True)
@@ -425,6 +425,14 @@ add(EMISSION, "AUCTION_PRICE_ORDER", " ".join(AUCTION_PRICES + AUCTION_CONTEXT),
     "Для одного аукциона и лота: start ≤ final при ascending или start ≥ final при descending",
     "Стартовая и итоговая цены противоречат заданному направлению торгов",
     auction_order_violation)
+
+RULESETS["1.1"] = {key: tuple(rules) for key, rules in REGISTRY.by_dataset.items()}
+
+add(POSITION, "NO_VALUATION", "position_quantity trade_price pricer_price_bid_vd pricer_price_ask_vd product_type",
+    "Для ненулевой позиции по акции присутствует цена сделки или котировка",
+    "Для позиции по акции нет цены сделки и обеих сторон котировки. Уточните источник оценки",
+    lambda row: row["product_type"] == "Equity" and decimal(row["position_quantity"]) not in (None, 0)
+    and all(blank(row[k]) for k in ("trade_price", "pricer_price_bid_vd", "pricer_price_ask_vd")), "warning")
 
 RULESETS[RULESET_VERSION] = {key: tuple(rules) for key, rules in REGISTRY.by_dataset.items()}
 

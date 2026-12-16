@@ -3,6 +3,8 @@ x-backend: &backend
   image: case3-orchestrator-backend
   build: ./backend
   environment:
+    OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:-}
+    VIEWER_PASSWORD: ${VIEWER_PASSWORD:-}
     PGHOST: db
     PGDATABASE: ${POSTGRES_DB:-market_risk}
     PGUSER: ${POSTGRES_USER:-market_risk}
@@ -39,6 +41,20 @@ services:
       timeout: 3s
       retries: 15
     restart: unless-stopped
+  limits-service: &simulator
+    pull_policy: never
+    image: case3-orchestrator-backend
+    environment: {SERVICE: limits-service}
+    command: uvicorn app.simulator:app --host 0.0.0.0 --port 8000
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health',timeout=2)"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+  prudential-service:
+    <<: *simulator
+    environment: {SERVICE: prudential-service}
   worker:
     <<: *backend
     command: python -m app.worker

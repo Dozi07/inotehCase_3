@@ -5,6 +5,7 @@ import {api, type Catalog} from "./api";
 import {FilesPage} from "./files";
 import {History, Report} from "./operations";
 import "./style.css";
+import {Dashboard,Dictionary,Profiles} from "./overview";
 
 function App() {
   const [route, setRoute] = useState(window.location.pathname);
@@ -35,10 +36,11 @@ function App() {
   return <div className="app-shell">
     <aside className="sidebar">
       <div className="brand"><div className="brand-icon"><Workflow size={25}/></div>
-        <div><strong>Оркестратор</strong><span>проверок данных</span></div>
+        <div><strong>Оркестратор</strong><span>рыночного риска</span></div>
       </div>
       <nav aria-label="Основная навигация">
-        <a href="/" className={!operations ? "active" : ""} aria-current={!operations ? "page" : undefined} onClick={e => {e.preventDefault(); navigate("/");}}><Files size={19}/> Файлы</a>
+        {Object.entries({"/":"Обзор","/profiles":"Профили и версии","/rules":"Правила"}).map(([url,name])=><a key={url} className={route===url?"active":""} href={url} onClick={e=>{e.preventDefault();navigate(url)}}><Layers3 size={19}/>{name}</a>)}
+        <a href="/files" className={route==="/files"?"active":""} onClick={e => {e.preventDefault(); navigate("/files");}}><Files size={19}/> Файлы</a>
         <a href="/operations" className={operations ? "active" : ""} aria-current={operations ? "page" : undefined} onClick={e => {e.preventDefault(); navigate("/operations");}}><Activity size={19}/> Операции</a>
       </nav>
       <div className="sidebar-bottom"><Layers3 size={18}/><span>Рыночный риск<span>Контроль качества данных</span></span></div>
@@ -46,7 +48,7 @@ function App() {
     <div className="main-shell">
       <header className="topbar"><span><Database size={16}/> Данные рыночного риска</span><a href="/api/docs" target="_blank" rel="noreferrer">Документация API <ArrowUpRight size={15}/></a></header>
       <main>
-        {runId ? <Report key={runId} id={runId} catalog={catalog} navigate={navigate}/> :
+        {route==="/"? <Dashboard/> : route==="/profiles"? <Profiles/> : route==="/rules"&&catalog?<Dictionary catalog={catalog}/> : runId ? <Report key={runId} id={runId} catalog={catalog} navigate={navigate}/> :
           operations ? <History navigate={navigate}/> :
           catalog ? <FilesPage catalog={catalog} refresh={refresh} navigate={navigate}/> : noCatalog}
       </main>

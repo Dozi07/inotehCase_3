@@ -33,8 +33,11 @@ def queue_run(session, scope, system_key, uploads):
         RunFile(run_id=run.run_id, upload_id=upload.upload_id, ordinal=i)
         for i, upload in enumerate(uploads, start=1)
     )
+    names = STEP_NAMES.copy()
+    if system_key:
+        names[3:3] = ["Раскладка данных", "Имитация · " + ("limits-service" if system_key == "limits" else "prudential-service")]
     session.add_all(
         Step(run_id=run.run_id, ordinal=i, name=name)
-        for i, name in enumerate(STEP_NAMES, start=1)
+        for i, name in enumerate(names, start=1)
     )
     return run

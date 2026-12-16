@@ -173,3 +173,24 @@ dialog::backdrop { background: #102b2ca0; }
   .tabs { gap: 8px; }
 }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; } }
+
+.cards,.flow{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:14px}
+.box{padding:21px;overflow-wrap:anywhere;font-size:14px}
+.box p{line-height:1.55;margin:10px 0}
+.box h1{margin-top:8px;font-variant-numeric:tabular-nums}
+.box a,summary{color:var(--teal);font-weight:600}
+summary{cursor:pointer;padding:12px 0}
+progress{accent-color:var(--teal);max-width:55%}
+.tools{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:10px 0}
+.tools button{white-space:normal;overflow-wrap:anywhere}
+.flow{margin:20px 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,135px),1fr))}
+.flow button{position:relative;text-align:left;background:#f5f8f8;border:1px solid var(--line);border-top:4px solid #aebebe;padding:12px;border-radius:9px;color:var(--ink);font-weight:600;overflow-wrap:anywhere}
+.flow button:not(:last-child)::after{content:"→";position:absolute;right:-15px;top:42%;color:var(--muted)}
+.flow small{display:block;margin-bottom:8px;font-weight:400}
+.flow .completed{border-top-color:#139478;background:#effaf6}
+.flow .failed{border-top-color:#cc4949;background:#fff2ef}
+.flow .running{border-top-color:#3372cf;background:#eef5ff}
+.flow button[aria-pressed=true]{outline:2px solid var(--teal)}
+.inspection{padding:16px;background:#f6faf9;border-radius:9px}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:340px;overflow:auto;max-width:100%}
+.box select{max-width:100%}

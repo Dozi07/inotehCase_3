@@ -148,7 +148,7 @@ export function FilesPage({catalog, refresh, navigate}: Props) {
 
     {modal && <SystemDialog catalog={catalog} uploads={uploads} initial={tab === "all" ? "limits" : tab}
       onClose={() => setModal(false)} pending={pending === "system"}
-      onStart={(system, ids) => launch({scope: "system", system_key: system, upload_ids: ids}, "system")}/>}
+      onStart={(system, ids, simulate) => launch({simulate,scope: "system", system_key: system, upload_ids: ids}, "system")}/>}
   </>;
 }
 
@@ -178,10 +178,11 @@ function UploadRows({upload, dataset, open, toggle, onCheck, disabled}: {
 
 function SystemDialog({catalog, uploads, initial, onClose, pending, onStart}: {
   catalog: Catalog; uploads: Upload[]; initial: SystemKey; onClose: () => void; pending: boolean;
-  onStart: (system: SystemKey, ids: string[]) => Promise<void>;
+  onStart: (system: SystemKey, ids: string[], simulate:boolean) => Promise<void>;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const [system, setSystem] = useState(initial);
+  const [simulate,demo]=useState(false);
   const [overrides, setOverrides] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   useEffect(() => {dialog.current?.showModal();}, []);
@@ -209,9 +210,10 @@ function SystemDialog({catalog, uploads, initial, onClose, pending, onStart}: {
       })}</div>
       {error && <div className="message error" role="alert"><CircleAlert size={18}/>{error}</div>}
     </div>
+    <label style={{padding:14}}><input type="checkbox" checked={simulate} onChange={e=>demo(e.target.checked)}/> Демо-сбой сервиса до ручного повтора шага</label>
     <div className="dialog-footer"><span>Выбрано файлов <strong>{chosen.length}</strong></span>
       <button className="button primary" disabled={pending} onClick={() => {
-        setError(""); void onStart(system, chosen).catch((e: Error) => setError(e.message));
+        setError(""); void onStart(system, chosen, simulate).catch((e: Error) => setError(e.message));
       }}><Play size={17}/>{pending ? "Создаём операцию…" : "Запустить проверку"}</button></div>
   </dialog>;
 }

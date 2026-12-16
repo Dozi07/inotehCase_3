@@ -1,13 +1,15 @@
+import signal
 import logging
+from .flow import prepare, calculate, event, scheduled
 import time
 from datetime import timedelta
 
 from openpyxl.utils import get_column_letter
-from sqlalchemy import func, insert, select
+from sqlalchemy import func, insert, select, text
 from sqlalchemy.exc import SQLAlchemyError
 
 from .catalog import DATASETS
-from .checks import STEP_NAMES, run_files
+from .checks import run_files
 from .db import Session, now
 from .file_quality import FileQuality
 from .models import CheckRun, ImportRow, Issue, Step
@@ -47,7 +49,7 @@ def composition(db, run, files):
 def validate_rows(db, run, files):
     checked_files = []
     for upload in files:
-        quality = FileQuality(upload.dataset_key) if run.rules_version == "1.1" else None
+        quality = FileQuality(upload.dataset_key) if run.rules_version in ("1.1", "1.2") else None
         stmt = (select(ImportRow).where(ImportRow.upload_id == upload.upload_id)
                 .order_by(ImportRow.record_number).execution_options(yield_per=500))
         batch = []
@@ -130,7 +132,8 @@ def prudential_links(db, run, uploads):
             "Проверьте совместимость дат срезов и состав инструментов перед контролем ссылочной целостности"
         )
         results.append({"rule_id": code, "reason": reason, "common_keys": common, "source_keys": len(positions)})
-        db.execute(insert(Issue), [report_issue(run, POSITION, code, reason, upload=position)])
+        if common < len(positions) or run.rules_version == "1.1":
+            db.execute(insert(Issue), [report_issue(run, POSITION, code, reason, upload=position)])
     if all(result.get("skipped") for result in results):
         return {"skipped": True, "reason": "Для проверки покрытия ISIN нужна справочная выгрузка", "candidates": results}
     return {"candidates": results}
@@ -140,7 +143,7 @@ def cross_file(db, run, files):
     if run.scope == "file":
         return {"skipped": True, "reason": "Межфайловые связи доступны в проверке системы"}
     uploads = {f.dataset_key: f for f in files}
-    if run.system_key == "prudential_risk" and run.rules_version == "1.1":
+    if run.system_key == "prudential_risk" and run.rules_version in ("1.1", "1.2"):
         return prudential_links(db, run, uploads)
     if run.system_key != "limits":
         return {"skipped": True, "reason": "Для РР пока нет подтверждённых межфайловых ключей и срезов"}
@@ -170,7 +173,7 @@ def cross_file(db, run, files):
                 "rule_id": code, "reason": reason, "skipped": not same_slice, "common_keys": common,
                 "unmatched_keys": unmatched, "source_dates": sorted(left_dates), "target_dates": sorted(right_dates),
             })
-        db.execute(insert(Issue), [report_issue(run, source, code, reason, upload=left)])
+        # Unconfirmed keys are diagnostics, not referential integrity violations.
     trade, items = uploads.get(TRADE), uploads.get(ITEM)
     if trade and items:
         trade_dates, _ = slices(db, trade, None, "value_date")
@@ -182,12 +185,15 @@ def cross_file(db, run, files):
                 f"даты значений риска {', '.join(sorted(item_dates)) or 'не определены'}"
             )
             results.append({"rule_id": code, "reason": reason, "skipped": True})
-            db.execute(insert(Issue), [report_issue(run, TRADE, code, reason, upload=trade)])
         else:
             code = "LINK_TRADE_RMDATA_UNCONFIRMED"
             reason = "Деловые даты совпадают. Ключ, версия и полнота связи сделок со значениями риска требуют подтверждения"
             results.append({"rule_id": code, "reason": reason, "skipped": True})
-            db.execute(insert(Issue), [report_issue(run, TRADE, code, reason, upload=trade)])
+
+    if run.rules_version != "1.2":
+        for candidate in results:
+            source = RISK if candidate["rule_id"] == "LINK_RISKMEASURE_ELEMENT" else ITEM if candidate["rule_id"] == "LINK_RMDATA_ELEMENT" else TRADE
+            db.execute(insert(Issue), [report_issue(run, source, candidate["rule_id"], candidate["reason"], upload=uploads.get(source))])
     return {"candidates": results}
 
 
@@ -214,6 +220,7 @@ def fail_run(db, run, message):
     active = next((step for step in steps if step.status == "running"), None)
     if active is None:
         active = next((step for step in steps if step.status == "queued"), None)
+    event(db, "Сбой", run.run_id, active.ordinal if active else None, message)
     if active is not None:
         active.status = "failed"
         active.ended_at = run.ended_at
@@ -226,6 +233,7 @@ def fail_run(db, run, message):
 
 def claim():
     with Session.begin() as db:
+        scheduled(db)
         cutoff = now() - RECOVERY_DELAY
         abandoned = db.scalars(select(CheckRun).where(
             CheckRun.status == "running", CheckRun.heartbeat < cutoff,
@@ -238,22 +246,35 @@ def claim():
         if run is None:
             return None
         run.status = "running"
-        run.started_at = run.heartbeat = now()
+        run.started_at = run.started_at or now()
+        run.heartbeat = now()
         return run.run_id
 
 
 def execute_run(run_id):
     LOG.info("Started run_id=%s", run_id)
     try:
-        for index, handler in enumerate(HANDLERS, start=1):
+        with Session() as db:
+            expanded = db.get(Step, (run_id, 6)) is not None
+        handlers = (*HANDLERS[:3], prepare, calculate, finalize) if expanded else HANDLERS
+        for index, handler in enumerate(handlers, start=1):
             with Session.begin() as db:
                 run = db.get(CheckRun, run_id, with_for_update=True)
                 if run.status != "running":
                     return
                 step = db.get(Step, (run_id, index))
+                if step.status != "queued":
+                    continue
+                if db.scalar(text("SELECT count(*) FROM events WHERE run_id=:r AND action='Отмена'"), {"r": run_id}):
+                    run.status, run.ended_at = "cancelled", now()
+                    for pending in db.scalars(select(Step).where(Step.run_id == run_id, Step.status == "queued")):
+                        pending.status, pending.details = "skipped", {"reason": "Отменено оператором"}
+                    event(db, "Отменено", run_id)
+                    return
+                event(db, "Начало", run_id, index, step.name)
                 step.status = "running"
                 step.started_at = run.heartbeat = now()
-            LOG.info("run_id=%s step=%s started", run_id, STEP_NAMES[index - 1])
+            LOG.info("run_id=%s step=%s started", run_id, step.name)
             with Session.begin() as db:
                 # The row lock keeps the recovery worker away while work is in flight.
                 run = db.get(CheckRun, run_id, with_for_update=True)
@@ -264,22 +285,32 @@ def execute_run(run_id):
                 db.execute(select(func.set_config("statement_timeout", "120s", True)))
                 db.execute(select(func.set_config("idle_in_transaction_session_timeout", "120s", True)))
                 step = db.get(Step, (run_id, index))
-                step.details = handler(db, run, run_files(db, run_id))
+                signal.alarm(120)
+                try:
+                    step.details = handler(db, run, run_files(db, run_id))
+                finally:
+                    signal.alarm(0)
+                event(db, "Пропуск" if step.details.get("skipped") else "Готово", run_id, index, step.name)
                 step.status = "skipped" if step.details.get("skipped") else "completed"
                 step.ended_at = run.heartbeat = now()
-                if index == len(HANDLERS):
+                if index == len(handlers):
                     run.status = "completed"
                     run.ended_at = step.ended_at
-            LOG.info("run_id=%s step=%s %s", run_id, STEP_NAMES[index - 1], step.status)
-    except Exception:
+            LOG.info("run_id=%s step=%s %s", run_id, step.name, step.status)
+    except Exception as exc:
         LOG.exception("Execution failed run_id=%s", run_id)
         with Session.begin() as db:
             run = db.get(CheckRun, run_id, with_for_update=True)
             if run.status == "running":
-                fail_run(db, run, "Не удалось выполнить шаг проверки. Подробности в журнале worker")
+                fail_run(db, run, str(exc) if isinstance(exc, (RuntimeError, TimeoutError)) else "Не удалось выполнить шаг проверки. Подробности в журнале worker")
+
+
+def deadline(*_):
+    raise TimeoutError("Превышено время выполнения шага (120 секунд)")
 
 
 def main():
+    signal.signal(signal.SIGALRM, deadline)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     while True:
         try:
